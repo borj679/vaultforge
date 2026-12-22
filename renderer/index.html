@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; img-src 'self' data:; font-src 'self'; style-src 'self'; script-src 'self';" />
+  <title>VaultForge</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="titlebar">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+        <path class="mark-hex" d="M16 2.5 27 9v14L16 29.5 5 23V9z" />
+        <circle class="mark-core" cx="16" cy="15" r="3.4" />
+        <path class="mark-stem" d="M16 18.4V24" />
+      </svg>
+      <span class="wordmark">VaultForge</span>
+      <span class="verchip">v2.5</span>
+      <nav class="tabs">
+        <button class="tab active" data-tab="convert">Convertir</button>
+        <button class="tab" data-tab="decrypt">Descifrar</button>
+      </nav>
+    </div>
+    <div class="win-controls">
+      <button id="min" class="wc" title="Minimizar" aria-label="Minimizar"><svg viewBox="0 0 12 12"><path d="M2 6h8"/></svg></button>
+      <button id="max" class="wc" title="Maximizar" aria-label="Maximizar"><svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" rx="1"/></svg></button>
+      <button id="close" class="wc wc-close" title="Cerrar" aria-label="Cerrar"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>
+    </div>
+  </header>
+
+  <main>
+    <!-- ============ TAB: CONVERT ============ -->
+    <div class="tabpanel" id="panel-convert">
+      <section id="intake" class="intake">
+        <div id="bay" class="bay" tabindex="0" role="button" aria-label="Cargar volcado">
+          <span class="tick tl"></span><span class="tick tr"></span>
+          <span class="tick bl"></span><span class="tick br"></span>
+          <div class="bay-inner">
+            <div class="bay-glyph">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><path class="g-slot" d="M12 30h24"/><path class="g-arrow" d="M24 10v14m-6-6 6 6 6-6"/></svg>
+            </div>
+            <h1 class="bay-title">Suelta aquí un volcado .txt</h1>
+            <p class="bay-sub">o <button id="browse" class="linkbtn">busca un archivo</button> en tu equipo</p>
+          </div>
+        </div>
+        <p class="privacy">Todo se procesa en este equipo. La app no tiene acceso a la red.</p>
+      </section>
+
+      <section id="results" class="results" hidden>
+        <div class="source">
+          <div class="source-file">
+            <svg class="doc" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 1.5h5L12.5 5v9.5h-9z"/><path d="M9 1.5V5h3.5"/></svg>
+            <span id="filename"></span>
+          </div>
+          <button id="clear" class="ghost" title="Quitar archivo">Cambiar</button>
+        </div>
+        <div class="stats">
+          <div class="stat"><span class="stat-label">Host</span><span class="stat-value" id="s-host">—</span></div>
+          <div class="stat"><span class="stat-label">Vaults detectados</span><span class="stat-value signal" id="s-count">0</span></div>
+          <div class="stat"><span class="stat-label">Fecha del volcado</span><span class="stat-value" id="s-date">—</span></div>
+        </div>
+        <div id="vaultlist" class="vaultlist"></div>
+        <div class="exports">
+          <div class="export-row">
+            <div class="export-meta"><span class="export-title">Para metamask_decryptor</span><span class="export-desc">JSON por línea · se usa con <code>-h</code></span></div>
+            <button class="btn" data-format="decryptor">Guardar</button>
+          </div>
+          <div class="export-row">
+            <div class="export-meta"><span class="export-title">Para hashcat</span><span class="export-desc">líneas <code>$metamask$rounds=…</code> · modo <code>26600</code></span></div>
+            <button class="btn" data-format="hashcat">Guardar</button>
+          </div>
+          <div class="export-actions">
+            <button id="both" class="btn">Guardar ambos en una carpeta</button>
+            <button id="goDecrypt" class="btn btn-primary">Descifrar estos vaults</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- ============ TAB: DECRYPT ============ -->
+    <div class="tabpanel" id="panel-decrypt" hidden>
+      <section class="decrypt">
+        <!-- vault source -->
+        <div class="row vault-source">
+          <div class="vs-left">
+            <span class="vs-dot" id="vs-dot"></span>
+            <span id="vs-text">No hay vaults cargados.</span>
+          </div>
+          <button id="loadVaults" class="ghost">Cargar .txt</button>
+        </div>
+
+        <div id="decrypt-body">
+          <!-- wordlist -->
+          <div class="block">
+            <div class="block-head">
+              <span class="block-title">Diccionario</span>
+              <div class="seg">
+                <button class="seg-btn active" data-wl="text">Escribir candidatas</button>
+                <button class="seg-btn" data-wl="file">Usar un archivo</button>
+              </div>
+            </div>
+            <div id="wl-text" class="wl-pane">
+              <textarea id="candidates" spellcheck="false" placeholder="Una contraseña por línea&#10;p. ej.&#10;miClaveDePrueba&#10;miClaveDePrueba1&#10;MiClaveDePrueba!"></textarea>
+            </div>
+            <div id="wl-file" class="wl-pane" hidden>
+              <div class="filepick">
+                <span id="wl-path" class="path-empty">Ningún diccionario elegido</span>
+                <button id="pickWordlist" class="ghost">Elegir diccionario</button>
+              </div>
+              <p class="hint">Para diccionarios grandes (rockyou, etc.). Con 600 000 iteraciones, la fuerza bruta ciega es lenta por diseño.</p>
+            </div>
+          </div>
+
+          <!-- engine -->
+          <div class="block">
+            <div class="block-head"><span class="block-title">Motor</span></div>
+            <div class="engines">
+              <label class="engine selected">
+                <input type="radio" name="engine" value="decryptor" checked />
+                <div class="engine-body">
+                  <span class="engine-name">Integrado · CPU</span>
+                  <span class="engine-desc">metamask_decryptor incluido. Funciona sin instalar nada.</span>
+                </div>
+                <span class="engine-badge">recomendado</span>
+              </label>
+              <label class="engine">
+                <input type="radio" name="engine" value="hashcat" />
+                <div class="engine-body">
+                  <span class="engine-name">hashcat · GPU</span>
+                  <span class="engine-desc">Más rápido con buena gráfica. Avanzado: lo lanza tu hashcat.</span>
+                </div>
+              </label>
+            </div>
+            <div id="hashcat-cfg" class="filepick" hidden>
+              <span id="hc-path" class="path-empty">Localiza tu hashcat.exe</span>
+              <button id="pickHashcat" class="ghost">Elegir hashcat.exe</button>
+            </div>
+            <p id="hashcat-note" class="hint" hidden>VaultForge le pasa a hashcat el formato correcto (<code>$metamask$rounds=…</code>, modo 26600). <b>hashcat solo prueba contraseñas de 8+ caracteres</b>; para contraseñas más cortas usa el motor integrado. Si hay varios vaults con el mismo salt, hashcat procesa uno (comparten contraseña).</p>
+          </div>
+
+          <!-- advanced -->
+          <details class="adv">
+            <summary>Opciones avanzadas</summary>
+            <div class="adv-grid">
+              <div class="filepick">
+                <span id="rules-path" class="path-empty">Sin reglas</span>
+                <button id="pickRules" class="ghost">Reglas (opcional)</button>
+                <button id="clearRules" class="linkbtn" hidden>quitar</button>
+              </div>
+              <label class="threads">
+                <span>Hilos de CPU</span>
+                <input type="number" id="threads" min="1" max="256" />
+              </label>
+              <label class="threads">
+                <span>Carga GPU (hashcat)</span>
+                <select id="workload">
+                  <option value="2">Baja (2)</option>
+                  <option value="3" selected>Normal (3)</option>
+                  <option value="4">Máxima (4) — el PC se nota lento</option>
+                </select>
+              </label>
+            </div>
+          </details>
+
+          <!-- run -->
+          <div class="runbar">
+            <button id="start" class="btn btn-primary">Iniciar</button>
+            <button id="saveexit" class="btn" title="Guarda el progreso en disco para apagar el PC y seguir otro día" hidden>Guardar y salir</button>
+            <div class="progress" id="progress"></div>
+          </div>
+          <div id="resume-note" class="resume-note" hidden>
+            <span>⟳ Hay un escaneo guardado. <b>Iniciar</b> lo reanudará donde se quedó.</span>
+            <button id="freshStart" class="linkbtn">empezar de cero</button>
+          </div>
+
+          <!-- result -->
+          <div id="result" class="result-card" hidden>
+            <div class="result-head"><span class="result-icon">✓</span><span>Vault descifrado</span></div>
+            <div class="result-field"><span class="rf-k">Contraseña</span><code class="rf-v" id="r-pass"></code><button class="copy" data-copy="r-pass">Copiar</button></div>
+            <div class="result-field"><span class="rf-k">Frase semilla</span><code class="rf-v seed" id="r-seed"></code><button class="copy" data-copy="r-seed">Copiar</button></div>
+            <p class="result-warn">Esta frase da control total del wallet. No la compartas ni la pegues en sitios online.</p>
+          </div>
+
+          <!-- console -->
+          <div class="console">
+            <div class="console-head"><span>Registro</span><button id="clearLog" class="linkbtn">limpiar</button></div>
+            <pre id="log" class="log"></pre>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="statusbar">
+    <span id="status">Listo.</span>
+    <span id="status-action"></span>
+  </footer>
+
+  <script src="renderer.js"></script>
+</body>
+</html>

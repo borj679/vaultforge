@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#17272C"/>
+      <stop offset="1" stop-color="#0E1518"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="52" fill="url(#bg)"/>
+  <!-- registration ticks -->
+  <g stroke="#F2A33C" stroke-width="5" stroke-linecap="square" opacity="0.85">
+    <path d="M40 40h22M40 40v22"/>
+    <path d="M216 40h-22M216 40v22"/>
+    <path d="M40 216h22M40 216v-22"/>
+    <path d="M216 216h-22M216 216v-22"/>
+  </g>
+  <!-- vault hexagon -->
+  <path d="M128 64 188 98v60l-60 34-60-34V98z" fill="none" stroke="#2E4147" stroke-width="8" stroke-linejoin="round"/>
+  <!-- core + stem (keyhole) -->
+  <circle cx="128" cy="120" r="22" fill="#F2A33C"/>
+  <path d="M128 142v30" stroke="#F2A33C" stroke-width="12" stroke-linecap="round"/>
+</svg>

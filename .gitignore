@@ -1,0 +1,11 @@
+node_modules/
+dist/
+*.log
+
+# Nunca subir volcados ni datos de vaults reales
+*_decryptor.txt
+*_hashcat.txt
+*vault*.txt
+WIN10-*.txt
+pruebas/
+settings.json

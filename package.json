@@ -1,0 +1,45 @@
+{
+  "name": "vaultforge",
+  "version": "2.5.0",
+  "description": "VaultForge — convierte y descifra vaults de MetaMask (frontend de metamask_pwn)",
+  "author": "VaultForge",
+  "license": "MIT",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "icon": "node gen-icon.js",
+    "copy-fonts": "node copy-fonts.js",
+    "prebuild": "npm run copy-fonts",
+    "dist": "electron-builder --win portable --x64"
+  },
+  "devDependencies": {
+    "@fontsource/jetbrains-mono": "^5.0.0",
+    "@fontsource/space-grotesk": "^5.0.0",
+    "electron": "^33.0.0",
+    "electron-builder": "^25.1.8",
+    "png-to-ico": "^2.1.8",
+    "pngjs": "^7.0.0"
+  },
+  "build": {
+    "appId": "com.local.vaultforge",
+    "productName": "VaultForge",
+    "directories": { "output": "dist" },
+    "files": [
+      "main.js",
+      "preload.js",
+      "parser.js",
+      "renderer/**/*",
+      "assets/icon.png"
+    ],
+    "extraResources": [
+      "bin/**"
+    ],
+    "win": {
+      "target": "portable",
+      "icon": "assets/icon.ico"
+    },
+    "portable": {
+      "artifactName": "VaultForge.exe"
+    }
+  }
+}
