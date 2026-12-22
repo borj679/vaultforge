@@ -1,6 +1,6 @@
 {
   "name": "vaultforge",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "description": "VaultForge — convierte y descifra vaults de MetaMask (frontend de metamask_pwn)",
   "author": "VaultForge",
   "license": "MIT",
@@ -10,7 +10,8 @@
     "icon": "node gen-icon.js",
     "copy-fonts": "node copy-fonts.js",
     "prebuild": "npm run copy-fonts",
-    "dist": "electron-builder --win portable --x64"
+    "dist": "electron-builder --win nsis --x64",
+    "dist:portable": "electron-builder --win portable --x64"
   },
   "devDependencies": {
     "@fontsource/jetbrains-mono": "^5.0.0",
@@ -23,7 +24,9 @@
   "build": {
     "appId": "com.local.vaultforge",
     "productName": "VaultForge",
-    "directories": { "output": "dist" },
+    "directories": {
+      "output": "dist"
+    },
     "files": [
       "main.js",
       "preload.js",
@@ -34,12 +37,32 @@
     "extraResources": [
       "bin/**"
     ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "borj679",
+        "repo": "vaultforge"
+      }
+    ],
     "win": {
-      "target": "portable",
+      "target": "nsis",
       "icon": "assets/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "VaultForge",
+      "artifactName": "VaultForge-Setup.exe",
+      "deleteAppDataOnUninstall": false
     },
     "portable": {
       "artifactName": "VaultForge.exe"
     }
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

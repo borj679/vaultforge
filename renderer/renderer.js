@@ -392,5 +392,50 @@ function formatDate(raw) {
   return d.toLocaleString('es-ES', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
 
+// ===================== UPDATES =====================
+const upBtn = $('#checkUpdate');
+let updateReady = false;
+const UP_IDLE = '⟳ Buscar actualizaciones';
+
+upBtn.addEventListener('click', async () => {
+  if (updateReady) { window.vf.installUpdate(); return; }
+  upBtn.disabled = true;
+  upBtn.textContent = '⟳ Buscando…';
+  const r = await window.vf.checkUpdate();
+  if (r && r.dev) {
+    setStatus('Las actualizaciones solo funcionan en la versión instalada (instalador), no en desarrollo.', '');
+    resetUpBtn();
+  } else if (r && r.error) {
+    setStatus('No se pudo buscar actualizaciones: ' + r.error, 'err');
+    resetUpBtn();
+  }
+  // otherwise, wait for onUpdate events
+});
+
+function resetUpBtn() { updateReady = false; upBtn.disabled = false; upBtn.textContent = UP_IDLE; }
+
+window.vf.onUpdate((p) => {
+  switch (p.type) {
+    case 'checking':
+      upBtn.textContent = '⟳ Buscando…'; break;
+    case 'available':
+      setStatus(`Actualización disponible: v${p.version}. Descargando…`, '');
+      upBtn.disabled = true; upBtn.textContent = 'Descargando…'; break;
+    case 'none':
+      setStatus('Ya tienes la última versión.', 'ok'); resetUpBtn(); break;
+    case 'progress':
+      upBtn.disabled = true; upBtn.textContent = `Descargando… ${Math.round(p.percent || 0)}%`; break;
+    case 'downloaded':
+      updateReady = true; upBtn.disabled = false;
+      upBtn.textContent = `Reiniciar e instalar v${p.version}`;
+      setStatus(`Actualización v${p.version} lista. Pulsa «Reiniciar e instalar».`, 'ok'); break;
+    case 'error':
+      setStatus('Error al actualizar: ' + p.message, 'err'); resetUpBtn(); break;
+  }
+});
+
 // ---- Init ----
 loadSettings();
+(async () => {
+  try { const v = await window.vf.appVersion(); if (v) $('#verchip').textContent = 'v' + v; } catch {}
+})();

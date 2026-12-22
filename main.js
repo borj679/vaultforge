@@ -6,6 +6,7 @@ const fssync = require('fs');
 const path = require('path');
 const os = require('os');
 const { spawn } = require('child_process');
+const { autoUpdater } = require('electron-updater');
 const { parseDump, buildOutput, dataBytes } = require('./parser');
 
 let win = null;
@@ -52,6 +53,28 @@ app.on('before-quit', () => { killEngine(); cleanWork(); });
 ipcMain.on('win:minimize', () => win && win.minimize());
 ipcMain.on('win:maximize', () => { if (!win) return; if (win.isMaximized()) win.unmaximize(); else win.maximize(); });
 ipcMain.on('win:close', () => win && win.close());
+
+// ---- Auto-update (GitHub releases) ----
+// Runs only in the packaged (installed) app, and only when the user presses the
+// button. The renderer stays offline (its CSP blocks all network); the update
+// check happens here in the main process.
+autoUpdater.autoDownload = true;
+autoUpdater.autoInstallOnAppQuit = false;
+function upSend(type, extra) { send('update:status', Object.assign({ type }, extra || {})); }
+autoUpdater.on('checking-for-update', () => upSend('checking'));
+autoUpdater.on('update-available', (i) => upSend('available', { version: i && i.version }));
+autoUpdater.on('update-not-available', () => upSend('none'));
+autoUpdater.on('download-progress', (p) => upSend('progress', { percent: p && p.percent }));
+autoUpdater.on('update-downloaded', (i) => upSend('downloaded', { version: i && i.version }));
+autoUpdater.on('error', (e) => upSend('error', { message: e == null ? 'desconocido' : (e.message || String(e)) }));
+
+ipcMain.handle('update:check', async () => {
+  if (!app.isPackaged) return { dev: true };
+  try { await autoUpdater.checkForUpdates(); return { ok: true }; }
+  catch (e) { return { error: e && e.message ? e.message : String(e) }; }
+});
+ipcMain.handle('update:install', async () => { try { autoUpdater.quitAndInstall(); } catch {} return true; });
+ipcMain.handle('app:version', async () => app.getVersion());
 
 // ---- Binary resolution ----
 function decryptorPath() {

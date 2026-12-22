@@ -12,28 +12,31 @@ Funciona **en local**: la interfaz no tiene acceso a la red (CSP que bloquea tod
 `contextIsolation` activado, `nodeIntegration` desactivado. El motor de descifrado
 por CPU va **integrado** (binario `metamask_decryptor` compilado desde la fuente).
 
-## Instalar (sin compilar)
+## Instalar
 
-Es un `.exe` portable: no instala nada, se ejecuta y ya. Descárgalo desde una
-terminal.
+Descarga el instalador y ejecútalo (crea accesos directos; instala por usuario,
+sin permisos de administrador).
 
-**CMD / PowerShell (Windows 10/11):**
+**CMD:**
 ```cmd
-curl -L -o VaultForge.exe https://github.com/borj679/vaultforge/releases/latest/download/VaultForge.exe
+curl -L -o VaultForge-Setup.exe https://github.com/borj679/vaultforge/releases/latest/download/VaultForge-Setup.exe
 ```
 
-**PowerShell (alternativa):**
+**PowerShell** (ahí `curl` es un alias, usa `curl.exe` o `irm`):
 ```powershell
-irm https://github.com/borj679/vaultforge/releases/latest/download/VaultForge.exe -OutFile VaultForge.exe
+irm https://github.com/borj679/vaultforge/releases/latest/download/VaultForge-Setup.exe -OutFile VaultForge-Setup.exe
 ```
 
-Luego ejecútalo:
-```cmd
-VaultForge.exe
-```
+Luego ejecuta `VaultForge-Setup.exe` (doble clic o desde la terminal).
 
-> El `.exe` **no está firmado**; SmartScreen puede avisar la primera vez
+> El instalador **no está firmado**; SmartScreen puede avisar la primera vez
 > (*Más información → Ejecutar de todas formas*).
+
+## Actualizaciones
+
+Dentro de la app, abajo a la derecha: **«Buscar actualizaciones»**. Comprueba
+GitHub, descarga la versión nueva y, con **«Reiniciar e instalar»**, la aplica.
+Solo contacta con la red al pulsar el botón; el resto de la app sigue offline.
 
 ## Qué hace
 

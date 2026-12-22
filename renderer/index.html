@@ -16,7 +16,7 @@
         <path class="mark-stem" d="M16 18.4V24" />
       </svg>
       <span class="wordmark">VaultForge</span>
-      <span class="verchip">v2.5</span>
+      <span class="verchip" id="verchip">v2.6</span>
       <nav class="tabs">
         <button class="tab active" data-tab="convert">Convertir</button>
         <button class="tab" data-tab="decrypt">Descifrar</button>
@@ -194,7 +194,10 @@
 
   <footer class="statusbar">
     <span id="status">Listo.</span>
-    <span id="status-action"></span>
+    <div class="status-right">
+      <span id="status-action"></span>
+      <button id="checkUpdate" class="statusbtn" title="Contacta con GitHub solo al pulsarlo">⟳ Buscar actualizaciones</button>
+    </div>
   </footer>
 
   <script src="renderer.js"></script>

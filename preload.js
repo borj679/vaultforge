@@ -15,6 +15,12 @@ contextBridge.exposeInMainWorld('vf', {
   sessionStatus: () => ipcRenderer.invoke('session:status'),
   clearSession: () => ipcRenderer.invoke('session:clear'),
 
+  // updates
+  appVersion: () => ipcRenderer.invoke('app:version'),
+  checkUpdate: () => ipcRenderer.invoke('update:check'),
+  installUpdate: () => ipcRenderer.invoke('update:install'),
+  onUpdate: (cb) => ipcRenderer.on('update:status', (_e, p) => cb(p)),
+
   // stage 1 — convert
   openDialog: () => ipcRenderer.invoke('file:open'),
   openPath: (filePath) => ipcRenderer.invoke('file:drop', filePath),
