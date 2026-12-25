@@ -1,6 +1,6 @@
 {
   "name": "vaultforge",
-  "version": "2.7.0",
+  "version": "2.7.1",
   "description": "VaultForge — convierte y descifra vaults de MetaMask (frontend de metamask_pwn)",
   "author": "VaultForge",
   "license": "MIT",

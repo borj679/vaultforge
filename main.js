@@ -103,8 +103,8 @@ function saveSettings(obj) { try { fssync.writeFileSync(settingsPath(), JSON.str
 // folder under userData/sessions/<id>/ holding: the hash file, an optional copied
 // wordlist, hashcat's binary .restore file and a human-readable checkpoint.json.
 // Keying by vault means you can scan vault A, switch to vault B, and come back to
-// A later without losing A's progress. hashcat writes its .restore automatically
-// every --restore-timer seconds, so a crash or power-off loses at most that gap.
+// A later without losing A's progress. hashcat writes its .restore file at its
+// restore points as it works, so a crash or power-off can be resumed.
 function sessionsRoot() { const d = path.join(userDir(), 'sessions'); try { fssync.mkdirSync(d, { recursive: true }); } catch {} return d; }
 function vaultId(vaults) {
   const salts = vaults.map((v) => v.salt).sort().join('|');
@@ -475,16 +475,16 @@ ipcMain.handle('engine:start', async (_e, opts) => {
       }
       // Official hashcat module 26600 handles both old and new MetaMask vaults;
       // the iteration count travels in the hash via `rounds=` (see toHashcat).
-      // --restore-timer=20 makes hashcat auto-save its binary restore every 20s,
-      // so a power-off or crash loses at most ~20s of work.
+      // hashcat writes its binary .restore file automatically at its restore
+      // points as it works, so --restore can resume the scan later.
       const workload = ['1', '2', '3', '4'].includes(String(opts.workload)) ? String(opts.workload) : '3';
       currentRun.workload = workload;
       args = ['-m', '26600', '-a', '0', sVault, sWords, '-O', '-w', workload,
-              `--session=vf_${id}`, `--restore-file-path=${rf}`, '--restore-timer=20',
+              `--session=vf_${id}`, `--restore-file-path=${rf}`,
               '--status', '--status-timer=5', '--potfile-disable'];
       if (rulesFile) args.push('-r', rulesFile);
       cwd = path.dirname(bin);
-      send('engine:log', { stream: 'sys', text: `hashcat -m 26600 · carga GPU -w ${workload} · checkpoint auto cada 20s (formato rounds=)\n` });
+      send('engine:log', { stream: 'sys', text: `hashcat -m 26600 · carga GPU -w ${workload} · checkpoint automático (formato rounds=)\n` });
     }
   }
 
