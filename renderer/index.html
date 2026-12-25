@@ -16,7 +16,7 @@
         <path class="mark-stem" d="M16 18.4V24" />
       </svg>
       <span class="wordmark">VaultForge</span>
-      <span class="verchip" id="verchip">v2.6</span>
+      <span class="verchip" id="verchip">v2.7</span>
       <nav class="tabs">
         <button class="tab active" data-tab="convert">Convertir</button>
         <button class="tab" data-tab="decrypt">Descifrar</button>
@@ -166,12 +166,16 @@
           <!-- run -->
           <div class="runbar">
             <button id="start" class="btn btn-primary">Iniciar</button>
-            <button id="saveexit" class="btn" title="Guarda el progreso en disco para apagar el PC y seguir otro día" hidden>Guardar y salir</button>
+            <button id="save" class="btn" title="Guarda ahora un checkpoint legible de este vault, sin parar el escaneo" hidden>Guardar</button>
             <div class="progress" id="progress"></div>
           </div>
           <div id="resume-note" class="resume-note" hidden>
-            <span>⟳ Hay un escaneo guardado. <b>Iniciar</b> lo reanudará donde se quedó.</span>
+            <span id="resume-text">⟳ Hay un escaneo guardado de este vault. <b>Iniciar</b> lo reanudará donde se quedó.</span>
             <button id="freshStart" class="linkbtn">empezar de cero</button>
+          </div>
+          <div class="saved-row">
+            <span class="saved-hint">Checkpoint automático cada ~20 s. Cada vault guarda su progreso por separado.</span>
+            <button id="revealSessions" class="linkbtn">📁 Ver escaneos guardados</button>
           </div>
 
           <!-- result -->

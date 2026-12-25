@@ -404,8 +404,15 @@ main {
   color: var(--chalk); background: var(--panel-2); border-color: var(--amber);
 }
 .btn-primary.is-running:hover { background: #20343a; border-color: #f6b257; }
-#saveexit { min-width: 130px; }
-#saveexit[hidden] { display: none !important; }
+#save { min-width: 110px; }
+#save[hidden] { display: none !important; }
+
+/* saved scans row (folder link + auto-checkpoint hint) */
+.saved-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-top: 2px; flex: 0 0 auto;
+}
+.saved-row .saved-hint { font-size: 11.5px; color: var(--slate, #8da0b6); }
 
 /* saved-scan notice */
 .resume-note {

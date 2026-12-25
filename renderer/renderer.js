@@ -126,7 +126,6 @@ let wordlistPath = null;
 let rulesPath = null;
 let hashcatPath = null;
 let vaultFormat = null; // 'new' | 'old'
-let pendingSaveExit = false;
 
 $('#threads').value = navigator.hardwareConcurrency || 4;
 
@@ -159,7 +158,19 @@ async function loadSettings() {
 // ---- Saved hashcat scan ----
 async function refreshSessionNote() {
   const st = await window.vf.sessionStatus();
-  $('#resume-note').hidden = !(st.saved && currentEngine() === 'hashcat' && !running);
+  const show = st.saved && currentEngine() === 'hashcat' && !running;
+  $('#resume-note').hidden = !show;
+  if (!show) return;
+  const cp = st.checkpoint;
+  if (cp && cp.progress && cp.progress.total != null) {
+    const p = cp.progress;
+    const rem = cp.remaining;
+    $('#resume-text').innerHTML = `⟳ Escaneo guardado de este vault: ${Number(p.done).toLocaleString('es-ES')}/${Number(p.total).toLocaleString('es-ES')} probadas`
+      + (rem != null ? ` · quedan ${Number(rem).toLocaleString('es-ES')}` : '')
+      + '. <b>Iniciar</b> continúa desde aquí.';
+  } else {
+    $('#resume-text').innerHTML = '⟳ Hay un escaneo guardado de este vault. <b>Iniciar</b> lo reanudará donde se quedó.';
+  }
 }
 $('#freshStart').addEventListener('click', async () => {
   await window.vf.clearSession();
@@ -172,8 +183,9 @@ async function refreshVaultInfo() {
   const ready = info.count > 0;
   $('#vs-dot').classList.toggle('ready', ready);
   vaultFormat = info.format || null;
+  const hexNote = info.anyHex ? ' · hex→base64 auto' : '';
   $('#vs-text').textContent = ready
-    ? `${info.count} vault(s) listos · formato ${info.format === 'new' ? 'nuevo' : 'antiguo'} · hashcat -m 26600`
+    ? `${info.count} vault(s) listos · formato ${info.format === 'new' ? 'nuevo' : 'antiguo'}${hexNote} · hashcat -m 26600`
     : 'No hay vaults cargados. Conviértelos en la pestaña Convertir o carga un .txt.';
   $('#decrypt-body').style.opacity = ready ? '1' : '0.5';
   updateHashcatNote();
@@ -232,24 +244,30 @@ let resultShown = false;
 
 // The primary button is a single toggle: Iniciar ⇄ Pausar.
 $('#start').addEventListener('click', () => { if (running) pause(); else start(); });
-$('#saveexit').addEventListener('click', saveExit);
+$('#save').addEventListener('click', saveNow);
+$('#revealSessions').addEventListener('click', () => window.vf.revealSessions());
 $('#clearLog').addEventListener('click', () => { $('#log').textContent = ''; });
 
-function pause() { window.vf.stopEngine(); setStatus('Pausando…', ''); }
+function pause() { window.vf.stopEngine(); setStatus('Pausando… (el progreso queda guardado)', ''); }
 
-// Save the scan to disk so the PC can be powered off and the run resumed later.
-function saveExit() {
+// Write a readable checkpoint right now, without stopping the scan.
+async function saveNow() {
   if (!running) return;
-  pendingSaveExit = true;
-  window.vf.stopEngine();
-  setStatus('Guardando el escaneo…', '');
+  const res = await window.vf.saveScan();
+  if (!res || !res.ok) { setStatus(res && res.error ? res.error : 'No se pudo guardar.', 'err'); return; }
+  const r = res.progress;
+  const detail = r && r.total != null
+    ? `Checkpoint guardado · ${Number(r.done).toLocaleString('es-ES')}/${Number(r.total).toLocaleString('es-ES')} probadas · quedan ${Number(res.remaining).toLocaleString('es-ES')}`
+    : 'Checkpoint guardado (aún sin datos de progreso).';
+  setStatus(detail, 'ok', { label: 'Ver archivo', onClick: () => window.vf.reveal(res.path) });
+  appendLog(`\n[VaultForge] ${detail}\n`, 'l-ok');
 }
 
 function setRunningUI(on, resumed) {
   const startBtn = $('#start');
   startBtn.textContent = on ? 'Pausar' : 'Iniciar';
   startBtn.classList.toggle('is-running', on);
-  const se = $('#saveexit');
+  const se = $('#save');
   se.hidden = !(on && activeEngine === 'hashcat');
   if (on) { $('#progress').classList.add('active'); $('#progress').textContent = resumed ? 'Reanudando…' : 'Trabajando…'; }
   else { $('#progress').classList.remove('active'); }
@@ -275,7 +293,7 @@ async function start() {
   }
 
   // reset UI
-  outBuf = ''; resultShown = false; pendingSaveExit = false;
+  outBuf = ''; resultShown = false;
   $('#result').hidden = true;
   $('#log').textContent = '';
   $('#progress').textContent = ''; $('#progress').classList.remove('active');
@@ -310,15 +328,12 @@ window.vf.onDone((p) => {
   if (resultShown) {
     $('#progress').textContent = 'Completado.';
     setStatus('¡Vault descifrado!', 'ok');
-  } else if (pendingSaveExit) {
-    pendingSaveExit = false;
-    $('#progress').textContent = 'Guardado.';
-    setStatus('Progreso guardado. Puedes cerrar la app o apagar el PC; al volver, pulsa «Iniciar» para continuar.', 'ok');
-    appendLog('\n[VaultForge] Escaneo guardado en disco. Es seguro apagar el PC; se reanudará al pulsar «Iniciar».\n', 'l-ok');
   } else if (p.stopped || p.code === null) {
     $('#progress').textContent = 'Pausado.';
-    if (activeEngine === 'hashcat') setStatus('Pausado. «Iniciar» reanudará donde se quedó.', '');
-    else setStatus('Proceso detenido.', '');
+    if (activeEngine === 'hashcat') {
+      setStatus('Pausado y guardado. Puedes cerrar la app o apagar el PC; al volver, carga este vault y pulsa «Iniciar» para continuar.', 'ok');
+      appendLog('\n[VaultForge] Progreso guardado. Es seguro apagar el PC; se reanudará al pulsar «Iniciar».\n', 'l-ok');
+    } else setStatus('Proceso detenido.', '');
   } else {
     $('#progress').textContent = 'Sin coincidencias.';
     setStatus('No se encontró la contraseña en el diccionario.', 'err');
@@ -327,11 +342,22 @@ window.vf.onDone((p) => {
 });
 
 function parseProgress() {
+  // integrated decryptor
   const re = /Decrypted:\s*(\d+)\/(\d+)\s+([\d.]+)\s*h\/s\s+(\d+h:\d+m:\d+s)/g;
   let m, last = null;
   while ((m = re.exec(outBuf)) !== null) last = m;
   if (last) {
     $('#progress').textContent = `Descifrados ${last[1]}/${last[2]} · ${Number(last[3]).toLocaleString('es-ES')} h/s · ${last[4]}`;
+    return;
+  }
+  // hashcat status block
+  if (activeEngine === 'hashcat') {
+    const prog = [...outBuf.matchAll(/Progress\.+:\s*(\d+)\/(\d+)\s*\(([\d.]+)%\)/g)].pop();
+    const speed = [...outBuf.matchAll(/Speed\.#[*\d]+\.+:\s*([\d.]+\s*[kMGT]?H\/s)/g)].pop();
+    if (prog) {
+      const sp = speed ? ' · ' + speed[1].replace(/\s+/g, ' ').trim() : '';
+      $('#progress').textContent = `${prog[3]}% · ${Number(prog[1]).toLocaleString('es-ES')}/${Number(prog[2]).toLocaleString('es-ES')}${sp}`;
+    }
   }
 }
 

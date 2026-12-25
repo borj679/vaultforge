@@ -31,10 +31,14 @@ function tryVaultJSON(text) {
 function parseMetamaskHash(line) {
   if (!line.startsWith('$metamask$')) return null;
   const parts = line.split('$'); // ['', 'metamask', ...]
-  // new format: $metamask$iters$salt$iv$data  -> 6 parts
-  // old format: $metamask$salt$iv$data        -> 5 parts
+  // new format: $metamask$<iters>$salt$iv$data       -> 6 parts
+  //   (the iteration field may be a bare number or `rounds=<iters>`, which is
+  //    what VaultForge itself writes for hashcat module 26600)
+  // old format: $metamask$salt$iv$data               -> 5 parts (fixed 10000 iters)
   if (parts.length === 6) {
-    const iterations = parseInt(parts[2], 10);
+    let itField = parts[2];
+    if (itField.startsWith('rounds=')) itField = itField.slice('rounds='.length);
+    const iterations = parseInt(itField, 10);
     if (!Number.isFinite(iterations)) return null;
     return { iterations, algorithm: 'PBKDF2', salt: parts[3], iv: parts[4], data: parts[5], source: 'hash' };
   }
@@ -44,15 +48,52 @@ function parseMetamaskHash(line) {
   return null;
 }
 
+// --- Encoding normalization -------------------------------------------------
+// MetaMask vaults normally store salt/iv/data as base64, which is what both
+// hashcat (module 26600) and the integrated decryptor expect. Some dumps and
+// older/legacy vaults store them as hex instead. We detect that and convert to
+// base64 so the user can feed the file "as is" and it just works downstream.
+
+/** A pure, even-length hex string. */
+function looksHex(s) {
+  return typeof s === 'string' && s.length > 0 && s.length % 2 === 0 && /^[0-9a-fA-F]+$/.test(s);
+}
+
+/**
+ * A vault is hex-encoded only when ALL THREE fields are pure even-length hex.
+ * A real base64 ciphertext blob (hundreds of bytes) virtually always contains
+ * `+`, `/`, `=` or mixed case outside [0-9a-f], so this misclassifies nothing
+ * in practice while never mistaking a base64 vault for hex.
+ */
+function detectEncoding(v) {
+  return (looksHex(v.salt) && looksHex(v.iv) && looksHex(v.data)) ? 'hex' : 'base64';
+}
+
+function hexToB64(s) { return Buffer.from(s, 'hex').toString('base64'); }
+
+/** Return a vault whose salt/iv/data are guaranteed base64, tagging the origin. */
+function normalizeVault(v) {
+  if (detectEncoding(v) === 'hex') {
+    return Object.assign({}, v, {
+      salt: hexToB64(v.salt),
+      iv: hexToB64(v.iv),
+      data: hexToB64(v.data),
+      encoding: 'hex',
+    });
+  }
+  return Object.assign({}, v, { encoding: 'base64' });
+}
+
 function dedupKey(v) {
   return [v.data, v.iv, v.salt, v.iterations == null ? 'old' : v.iterations].join('|');
 }
 
 function addVault(result, vault, seen) {
-  const key = dedupKey(vault);
+  const v = normalizeVault(vault); // canonical: salt/iv/data always base64
+  const key = dedupKey(v);
   if (seen.has(key)) return false;
   seen.add(key);
-  result.vaults.push(vault);
+  result.vaults.push(v);
   return true;
 }
 

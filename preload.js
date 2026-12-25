@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('vf', {
   setSettings: (o) => ipcRenderer.invoke('settings:set', o),
   sessionStatus: () => ipcRenderer.invoke('session:status'),
   clearSession: () => ipcRenderer.invoke('session:clear'),
+  revealSessions: () => ipcRenderer.invoke('session:reveal'),
 
   // updates
   appVersion: () => ipcRenderer.invoke('app:version'),
@@ -36,6 +37,7 @@ contextBridge.exposeInMainWorld('vf', {
   pick: (kind) => ipcRenderer.invoke('pick:file', kind),
   startEngine: (opts) => ipcRenderer.invoke('engine:start', opts),
   stopEngine: () => ipcRenderer.invoke('engine:stop'),
+  saveScan: () => ipcRenderer.invoke('engine:save'),
   revealSeed: (password) => ipcRenderer.invoke('engine:reveal-seed', password),
   onLog: (cb) => ipcRenderer.on('engine:log', (_e, p) => cb(p)),
   onDone: (cb) => ipcRenderer.on('engine:done', (_e, p) => cb(p)),

@@ -5,6 +5,7 @@ const fs = require('fs/promises');
 const fssync = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { autoUpdater } = require('electron-updater');
 const { parseDump, buildOutput, dataBytes } = require('./parser');
@@ -12,6 +13,9 @@ const { parseDump, buildOutput, dataBytes } = require('./parser');
 let win = null;
 let child = null;           // running engine process
 let sessionVaults = null;   // normalized vaults currently loaded (for stage 2)
+let currentRun = null;      // metadata + live progress of the active scan
+let cpTimer = null;         // periodic checkpoint writer
+let runBuf = '';            // rolling stdout/stderr tail, for status parsing
 const workDir = path.join(os.tmpdir(), 'vaultforge-work');
 
 function createWindow() {
@@ -47,7 +51,12 @@ app.whenReady().then(() => {
 });
 app.on('window-all-closed', () => app.quit());
 app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
-app.on('before-quit', () => { killEngine(); cleanWork(); });
+app.on('before-quit', () => {
+  // If a hashcat scan is mid-run, save a readable checkpoint before we go; its
+  // binary .restore is already on disk (auto-saved by hashcat).
+  try { if (currentRun && currentRun.engine === 'hashcat') flushCheckpoint(); } catch {}
+  killEngine(); cleanWork();
+});
 
 // ---- Window controls ----
 ipcMain.on('win:minimize', () => win && win.minimize());
@@ -83,23 +92,49 @@ function decryptorPath() {
     : path.join(__dirname, 'bin', 'metamask_decryptor.exe');
 }
 
-// ---- Persistent settings + saved hashcat session ----
+// ---- Persistent settings ----
 function userDir() { return app.getPath('userData'); }
 function settingsPath() { return path.join(userDir(), 'settings.json'); }
 function loadSettings() { try { return JSON.parse(fssync.readFileSync(settingsPath(), 'utf8')); } catch { return {}; } }
 function saveSettings(obj) { try { fssync.writeFileSync(settingsPath(), JSON.stringify(obj || {}, null, 2)); } catch {} }
 
-// hashcat can checkpoint a run to disk and resume it later (even after a reboot).
-// We keep the hash, wordlist and restore file in a stable folder so the saved
-// scan survives the app closing or the PC being powered off.
-function hcSessionDir() { const d = path.join(userDir(), 'hc-session'); try { fssync.mkdirSync(d, { recursive: true }); } catch {} return d; }
-function restoreFile() { return path.join(hcSessionDir(), 'vf.restore'); }
-function clearSession() { for (const f of ['vf.restore', 'vault.txt', 'words.txt']) { try { fssync.unlinkSync(path.join(hcSessionDir(), f)); } catch {} } }
+// ---- Per-vault saved scans (checkpoints) ----
+// Every distinct vault (identified by the set of salts it contains) gets its own
+// folder under userData/sessions/<id>/ holding: the hash file, an optional copied
+// wordlist, hashcat's binary .restore file and a human-readable checkpoint.json.
+// Keying by vault means you can scan vault A, switch to vault B, and come back to
+// A later without losing A's progress. hashcat writes its .restore automatically
+// every --restore-timer seconds, so a crash or power-off loses at most that gap.
+function sessionsRoot() { const d = path.join(userDir(), 'sessions'); try { fssync.mkdirSync(d, { recursive: true }); } catch {} return d; }
+function vaultId(vaults) {
+  const salts = vaults.map((v) => v.salt).sort().join('|');
+  return crypto.createHash('sha256').update(salts).digest('hex').slice(0, 16);
+}
+function sessionDir(id) { const d = path.join(sessionsRoot(), id); try { fssync.mkdirSync(d, { recursive: true }); } catch {} return d; }
+function restoreFileFor(id) { return path.join(sessionDir(id), `${id}.restore`); }
+function checkpointFileFor(id) { return path.join(sessionDir(id), 'checkpoint.json'); }
+function readCheckpoint(id) { try { return JSON.parse(fssync.readFileSync(checkpointFileFor(id), 'utf8')); } catch { return null; } }
+function writeCheckpoint(id, obj) { try { fssync.writeFileSync(checkpointFileFor(id), JSON.stringify(obj, null, 2)); return true; } catch { return false; } }
+function hasRestore(id) { try { return fssync.statSync(restoreFileFor(id)).size > 0; } catch { return false; } }
+function clearSessionFor(id) {
+  const d = path.join(sessionsRoot(), id);
+  for (const f of [`${id}.restore`, 'vault.txt', 'words.txt', 'checkpoint.json']) { try { fssync.unlinkSync(path.join(d, f)); } catch {} }
+  try { fssync.rmdirSync(d); } catch {}
+}
+function currentVaultId() { return (sessionVaults && sessionVaults.length) ? vaultId(sessionVaults) : null; }
 
 ipcMain.handle('settings:get', async () => loadSettings());
 ipcMain.handle('settings:set', async (_e, obj) => { saveSettings(obj); return true; });
-ipcMain.handle('session:status', async () => ({ saved: fssync.existsSync(restoreFile()) }));
-ipcMain.handle('session:clear', async () => { clearSession(); return true; });
+
+// Saved-scan status for the vault currently loaded (drives the "resume" note).
+ipcMain.handle('session:status', async () => {
+  const id = currentVaultId();
+  if (!id) return { saved: false };
+  const cp = readCheckpoint(id);
+  return { saved: hasRestore(id) && !!cp, id, checkpoint: cp };
+});
+ipcMain.handle('session:clear', async () => { const id = currentVaultId(); if (id) clearSessionFor(id); return true; });
+ipcMain.handle('session:reveal', async () => { try { await shell.openPath(sessionsRoot()); } catch {} return true; });
 
 // ============================================================
 //  STAGE 1 — Convert
@@ -125,6 +160,7 @@ function toDisplay(parsed, filePath) {
       ivPreview: preview(v.iv),
       bytes: dataBytes(v),
       source: v.source,
+      encoding: v.encoding || 'base64',
     })),
   };
 }
@@ -189,9 +225,11 @@ ipcMain.handle('reveal', async (_e, filePath) => { if (filePath) shell.showItemI
 ipcMain.handle('vaults:info', async () => {
   if (!sessionVaults || !sessionVaults.length) return { count: 0 };
   const anyNew = sessionVaults.some((v) => v.iterations != null);
+  const anyHex = sessionVaults.some((v) => v.encoding === 'hex');
   return {
     count: sessionVaults.length,
     format: anyNew ? 'new' : 'old',
+    anyHex,
     hashcatMode: 26600,
   };
 });
@@ -243,6 +281,64 @@ function cleanWork() {
 
 ipcMain.handle('engine:stop', async () => { killEngine(); return true; });
 
+// ---- Live status parsing + checkpoints ----
+function preview14(s) { return !s ? '' : (s.length <= 14 ? s : `${s.slice(0, 6)}…${s.slice(-6)}`); }
+
+// Pull the latest progress out of the engine's rolling output.
+function parseStatus(buf, engine) {
+  if (engine === 'hashcat') {
+    const prog = [...buf.matchAll(/Progress\.+:\s*(\d+)\/(\d+)\s*\(([\d.]+)%\)/g)].pop();
+    const speed = [...buf.matchAll(/Speed\.#[*\d]+\.+:\s*([\d.]+\s*[kMGT]?H\/s)/g)].pop();
+    const eta = [...buf.matchAll(/Time\.Estimated\.+:\s*(.+)/g)].pop();
+    const out = {};
+    if (prog) { out.done = Number(prog[1]); out.total = Number(prog[2]); out.percent = Number(prog[3]); }
+    if (speed) out.speed = speed[1].replace(/\s+/g, ' ').trim();
+    if (eta) out.eta = eta[1].trim();
+    return Object.keys(out).length ? out : null;
+  }
+  // integrated decryptor: "Decrypted: X/Y  N h/s  0h:0m:0s"
+  const m = [...buf.matchAll(/Decrypted:\s*(\d+)\/(\d+)\s+([\d.]+)\s*h\/s\s+(\d+h:\d+m:\d+s)/g)].pop();
+  if (!m) return null;
+  const done = Number(m[1]), total = Number(m[2]);
+  return { done, total, percent: total ? +(100 * done / total).toFixed(2) : 0, speed: `${m[3]} h/s`, elapsed: m[4] };
+}
+
+function buildCheckpointObj() {
+  if (!currentRun) return null;
+  const r = currentRun;
+  const p = r.progress || null;
+  return {
+    id: r.id,
+    savedAt: new Date().toISOString(),
+    engine: r.engine,
+    resumable: r.engine === 'hashcat',
+    vaultCount: r.vaultCount,
+    salts: r.saltPreviews,
+    format: r.format,
+    iterations: r.iterations,
+    wordlist: r.wordlist,
+    rules: r.rules || null,
+    workload: r.workload || null,
+    progress: p,
+    remaining: p && p.total != null ? Math.max(0, p.total - p.done) : null,
+    note: r.engine === 'hashcat'
+      ? 'Reanudable: carga este mismo vault en VaultForge y pulsa «Iniciar»; hashcat continúa desde aquí.'
+      : 'Solo informativo: el motor CPU integrado no admite reanudación.',
+  };
+}
+function flushCheckpoint() { const o = buildCheckpointObj(); if (o) writeCheckpoint(o.id, o); return o; }
+function startCheckpointTimer() { stopCheckpointTimer(); cpTimer = setInterval(() => { if (currentRun && currentRun.progress) flushCheckpoint(); }, 15000); }
+function stopCheckpointTimer() { if (cpTimer) { clearInterval(cpTimer); cpTimer = null; } }
+
+// Manual "Guardar": snapshot the readable checkpoint now, without stopping.
+ipcMain.handle('engine:save', async () => {
+  if (!currentRun) return { ok: false, error: 'No hay ningún escaneo en marcha.' };
+  const o = flushCheckpoint();
+  if (!o) return { ok: false, error: 'No se pudo preparar el checkpoint.' };
+  if (!o.progress) return { ok: true, path: checkpointFileFor(o.id), pending: true };
+  return { ok: true, path: checkpointFileFor(o.id), progress: o.progress, remaining: o.remaining, resumable: o.resumable };
+});
+
 // After hashcat finds the password, run the integrated decryptor once with that
 // single password to also recover the seed phrase. Uses its own short-lived
 // process so it never interferes with the main engine or the Stop button.
@@ -284,19 +380,33 @@ ipcMain.handle('engine:start', async (_e, opts) => {
   if (!sessionVaults || !sessionVaults.length) return { ok: false, error: 'No hay vaults cargados.' };
 
   const engine = opts.engine === 'hashcat' ? 'hashcat' : 'decryptor';
-  const rf = restoreFile();
-  const resume = engine === 'hashcat' && opts.resume && fssync.existsSync(rf);
+  const id = vaultId(sessionVaults);
+  const rf = restoreFileFor(id);
+  const resume = engine === 'hashcat' && opts.resume && hasRestore(id);
+
+  // Metadata that will travel into the readable checkpoint for this vault.
+  const anyNew = sessionVaults.some((v) => v.iterations != null);
+  const iterations = anyNew ? sessionVaults.find((v) => v.iterations != null).iterations : 10000;
+  const saltPreviews = [...new Set(sessionVaults.map((v) => v.salt))].map(preview14);
+  currentRun = {
+    id, engine, vaultCount: sessionVaults.length,
+    format: anyNew ? 'new' : 'old', iterations, saltPreviews,
+    workload: null, rules: opts.rules || null, wordlist: null, progress: null,
+  };
 
   let bin, args, cwd;
 
   if (resume) {
-    // Resume a previously saved hashcat scan. hashcat reads the hash, wordlist
+    // Resume this vault's saved hashcat scan. hashcat reads the hash, wordlist
     // and progress straight from the restore file, so no inputs are needed here.
     bin = opts.hashcatPath;
-    if (!bin || !fssync.existsSync(bin)) return { ok: false, error: 'Indica la ruta de hashcat.exe.' };
-    args = ['--session=vaultforge', `--restore-file-path=${rf}`, '--restore'];
+    if (!bin || !fssync.existsSync(bin)) { currentRun = null; return { ok: false, error: 'Indica la ruta de hashcat.exe.' }; }
+    args = [`--session=vf_${id}`, `--restore-file-path=${rf}`, '--restore'];
     cwd = path.dirname(bin);
-    send('engine:log', { stream: 'sys', text: 'Reanudando el escaneo guardado…\n' });
+    const cp = readCheckpoint(id);
+    if (cp && cp.wordlist) currentRun.wordlist = cp.wordlist;
+    if (cp && cp.workload) currentRun.workload = cp.workload;
+    send('engine:log', { stream: 'sys', text: 'Reanudando el escaneo guardado de este vault…\n' });
   } else {
     // hashcat's MetaMask plugin refuses multiple hashes that share a salt. Vaults
     // from the same wallet share a salt (and thus the same password), so for hashcat
@@ -307,42 +417,50 @@ ipcMain.handle('engine:start', async (_e, opts) => {
       engineVaults = sessionVaults.filter((v) => (seenSalt.has(v.salt) ? false : seenSalt.add(v.salt)));
     }
 
+    const fail = (error) => { currentRun = null; return { ok: false, error }; };
+
     // Materialize the vault file in the format the chosen engine needs.
     const vaultFile = path.join(workDir, 'vault.txt');
     try {
       await fs.writeFile(vaultFile, buildOutput(engineVaults, engine === 'hashcat' ? 'hashcat' : 'decryptor'), 'utf8');
     } catch (err) {
-      return { ok: false, error: `No se pudo preparar el vault: ${err.message}` };
+      return fail(`No se pudo preparar el vault: ${err.message}`);
     }
 
-    // Materialize the wordlist.
+    // Materialize the wordlist (and remember what it was, for the checkpoint).
     let wordlistFile = opts.wordlist && opts.wordlist.path;
+    let wlName = wordlistFile ? path.basename(wordlistFile) : null;
     if (opts.wordlist && opts.wordlist.mode === 'text') {
       const lines = String(opts.wordlist.text || '').replace(/\r/g, '').split('\n').filter((l) => l.length > 0);
-      if (!lines.length) return { ok: false, error: 'Escribe al menos una contraseña candidata.' };
+      if (!lines.length) return fail('Escribe al menos una contraseña candidata.');
       wordlistFile = path.join(workDir, 'wordlist.txt');
+      wlName = `candidatas escritas (${lines.length})`;
       try { await fs.writeFile(wordlistFile, lines.join('\n') + '\n', 'utf8'); }
-      catch (err) { return { ok: false, error: `No se pudo crear el diccionario: ${err.message}` }; }
+      catch (err) { return fail(`No se pudo crear el diccionario: ${err.message}`); }
     }
-    if (!wordlistFile) return { ok: false, error: 'Falta el diccionario.' };
-    if (!fssync.existsSync(wordlistFile)) return { ok: false, error: 'El diccionario no existe.' };
+    if (!wordlistFile) return fail('Falta el diccionario.');
+    if (!fssync.existsSync(wordlistFile)) return fail('El diccionario no existe.');
+
+    let wlBytes = 0; try { wlBytes = fssync.statSync(wordlistFile).size; } catch {}
+    currentRun.wordlist = { name: wlName, path: wordlistFile, bytes: wlBytes };
 
     const rulesFile = opts.rules || null;
 
     if (engine === 'decryptor') {
       bin = decryptorPath();
-      if (!fssync.existsSync(bin)) return { ok: false, error: 'No se encuentra metamask_decryptor.exe integrado.' };
+      if (!fssync.existsSync(bin)) return fail('No se encuentra metamask_decryptor.exe integrado.');
       args = ['-h', vaultFile, '-w', wordlistFile, '-t', String(opts.threads || os.cpus().length), '-s', '3'];
       if (rulesFile) args.push('-r', rulesFile);
       cwd = workDir;
     } else {
       bin = opts.hashcatPath;
-      if (!bin || !fssync.existsSync(bin)) return { ok: false, error: 'Indica la ruta de hashcat.exe.' };
-      // Copy the inputs into a stable session folder so a saved scan can be
-      // resumed later with --restore, even after the PC is powered off. A
-      // chosen wordlist file already lives on disk, so we reference it directly.
-      const sess = hcSessionDir();
-      clearSession();
+      if (!bin || !fssync.existsSync(bin)) return fail('Indica la ruta de hashcat.exe.');
+      // Fresh scan for this vault: wipe any stale session and copy the inputs
+      // into this vault's own folder so --restore can resume it later, even
+      // after the PC is powered off. A chosen wordlist already lives on disk,
+      // so we reference it directly; a typed one is copied in.
+      clearSessionFor(id);
+      const sess = sessionDir(id);
       const sVault = path.join(sess, 'vault.txt');
       let sWords = wordlistFile;
       try {
@@ -350,19 +468,23 @@ ipcMain.handle('engine:start', async (_e, opts) => {
         if (opts.wordlist && opts.wordlist.mode === 'text') {
           sWords = path.join(sess, 'words.txt');
           await fs.copyFile(wordlistFile, sWords);
+          currentRun.wordlist.path = sWords;
         }
       } catch (err) {
-        return { ok: false, error: `No se pudo preparar la sesión: ${err.message}` };
+        return fail(`No se pudo preparar la sesión: ${err.message}`);
       }
       // Official hashcat module 26600 handles both old and new MetaMask vaults;
       // the iteration count travels in the hash via `rounds=` (see toHashcat).
+      // --restore-timer=20 makes hashcat auto-save its binary restore every 20s,
+      // so a power-off or crash loses at most ~20s of work.
       const workload = ['1', '2', '3', '4'].includes(String(opts.workload)) ? String(opts.workload) : '3';
+      currentRun.workload = workload;
       args = ['-m', '26600', '-a', '0', sVault, sWords, '-O', '-w', workload,
-              '--session=vaultforge', `--restore-file-path=${rf}`,
+              `--session=vf_${id}`, `--restore-file-path=${rf}`, '--restore-timer=20',
               '--status', '--status-timer=5', '--potfile-disable'];
       if (rulesFile) args.push('-r', rulesFile);
       cwd = path.dirname(bin);
-      send('engine:log', { stream: 'sys', text: `hashcat -m 26600 · carga GPU -w ${workload} (formato rounds=)\n` });
+      send('engine:log', { stream: 'sys', text: `hashcat -m 26600 · carga GPU -w ${workload} · checkpoint auto cada 20s (formato rounds=)\n` });
     }
   }
 
@@ -371,19 +493,37 @@ ipcMain.handle('engine:start', async (_e, opts) => {
   try {
     child = spawn(bin, args, { cwd, windowsHide: true });
   } catch (err) {
-    child = null;
+    child = null; currentRun = null;
     return { ok: false, error: `No se pudo iniciar: ${err.message}` };
   }
 
-  child.stdout.on('data', (d) => send('engine:log', { stream: 'out', text: d.toString() }));
-  child.stderr.on('data', (d) => send('engine:log', { stream: 'err', text: d.toString() }));
+  runBuf = '';
+  startCheckpointTimer();
+
+  const ingest = (text) => {
+    runBuf += text;
+    if (runBuf.length > 20000) runBuf = runBuf.slice(-20000);
+    if (currentRun) { const st = parseStatus(runBuf, currentRun.engine); if (st) currentRun.progress = st; }
+  };
+
+  child.stdout.on('data', (d) => { const t = d.toString(); ingest(t); send('engine:log', { stream: 'out', text: t }); });
+  child.stderr.on('data', (d) => { const t = d.toString(); ingest(t); send('engine:log', { stream: 'err', text: t }); });
   child.on('error', (err) => { send('engine:log', { stream: 'warn', text: `Error: ${err.message}\n` }); });
   child.on('close', (code) => {
-    const naturalExit = child !== null; // false when we killed it (pause / save & exit)
+    const naturalExit = child !== null; // false when we killed it (pause via Stop)
     child = null;
-    // A natural finish (password cracked or wordlist exhausted) makes the saved
-    // session useless, so drop it; a user pause keeps it for resuming.
-    if (engine === 'hashcat' && naturalExit) clearSession();
+    stopCheckpointTimer();
+    if (engine === 'hashcat') {
+      if (naturalExit) {
+        // Password cracked or wordlist exhausted: the saved scan is now useless.
+        clearSessionFor(id);
+      } else {
+        // User paused: persist a final readable checkpoint next to hashcat's
+        // own binary .restore so the scan can be resumed later.
+        flushCheckpoint();
+      }
+    }
+    currentRun = null;
     send('engine:done', { code, stopped: !naturalExit });
     cleanWork();
   });
